@@ -1,0 +1,11 @@
+id = "pr_punshi_plus"
+name = "PR Punshi Plus"
+version = "1.0.0"
+description = "Animacoes em primeira pessoa com posicao, angulo e tamanho da mao salvos por item. F8 liga ou desliga."
+authors = ["Jogador"]
+api = "0.1"
+side = "client"
+capabilities = ["render", "input", "ui", "storage"]
+experimental = ["render", "input", "ui"]
+minecraft = "26.3"
+license = "MIT"
