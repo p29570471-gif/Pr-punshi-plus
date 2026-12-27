@@ -21,12 +21,39 @@ const ID_TEXT: u32 = 30;
 
 type Profile = [f32; 7];
 
+/// Duracao do golpe de espada em segundos.
+const SWING_TIME: f32 = 0.38;
+/// (momento de 0 a 1, [lado, altura, distancia, levantar, abrir, torcer])
+const SLASH: [(f32, [f32; 6]); 5] = [
+    (0.00, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    (0.22, [0.15, 0.15, 0.05, 25.0, -20.0, -20.0]),
+    (0.50, [-0.40, -0.10, -0.20, -40.0, 35.0, 45.0]),
+    (0.68, [-0.35, -0.15, -0.12, -30.0, 28.0, 35.0]),
+    (1.00, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+];
+
+fn slash(t: f32) -> [f32; 6] {
+    for pair in SLASH.windows(2) {
+        let ((t0, a), (t1, b)) = (pair[0], pair[1]);
+        if t <= t1 {
+            let k = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            return std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+        }
+    }
+    [0.0; 6]
+}
+
 struct Punshi {
     enabled: bool,
     arm: bool,
     anim: [f32; 5],
     item: Option<String>,
     only_item: bool,
+    /// true quando a tela foi aberta pelo /mao
+    screen: bool,
+    /// segundos desde o inicio do golpe, e o perfil de onde ele partiu
+    swing_at: Option<(f32, Profile)>,
 }
 
 fn default_profile() -> Profile {
@@ -90,6 +117,10 @@ impl Punshi {
         render::set_hand_rotation(p[4], p[5], p[6]);
     }
 
+    fn sword(&self) -> bool {
+        self.item.as_deref().is_some_and(|id| id.ends_with("_sword"))
+    }
+
     fn apply_anim(&self) {
         let [sway, bob, breathe, swing, equip] = self.anim;
         render::set_hand_animations(render::HandAnimations {
@@ -98,7 +129,8 @@ impl Punshi {
             sway,
             bob,
             breathe,
-            swing,
+            // na espada o golpe do jogo sai e entra o nosso
+            swing: if self.sword() { 0.0 } else { swing },
             equip,
         });
     }
@@ -134,7 +166,11 @@ impl Punshi {
             let label = format!("{name}: {:.1}", self.anim[i]);
             page.push(slider(10 + i as u32, label, 20, position(self.anim[i], 0.0, 0.1, 20)));
         }
-        ui::set_settings_v3(&page);
+        if self.screen {
+            ui::open_screen_v3(&ui::ScreenV3 { title: "Ajuste da mao".into(), widgets: page });
+        } else {
+            ui::set_settings_v3(&page);
+        }
         let mut resets: Vec<u32> = (0..7).collect();
         resets.extend(10..15);
         ui::set_resets(&resets);
@@ -151,10 +187,13 @@ impl Mod for Punshi {
             anim: [g[2], g[3], g[4], g[5], g[6]],
             item: None,
             only_item: true,
+            screen: false,
+            swing_at: None,
         };
-        m.apply_anim();        m.page();
-        m.apply_hand();        m.page();
-        Ok((m, Registration::new().on_tick()))
+        m.apply_anim();
+        m.apply_hand();
+        m.page();
+        Ok((m, Registration::new().on_tick().on_frame().command("mao")))
     }
 
     fn tick(&mut self, _tick: u64) {
@@ -169,11 +208,45 @@ impl Mod for Punshi {
         let item = input::held().map(|h| h.id);
         if item != self.item {
             self.item = item;
+            self.swing_at = None;
+            self.apply_anim();
             self.apply_hand();
         }
     }
 
+    fn frame(&mut self, seconds: f32) {
+        let attacking = input::mapping("key.attack").is_some_and(|m| m.down);
+        if self.swing_at.is_none() {
+            if !(self.enabled && self.sword() && attacking) {
+                return;
+            }
+            self.swing_at = Some((0.0, self.active()));
+        }
+        let Some((time, base)) = self.swing_at.as_mut() else { return };
+        *time += seconds;
+        let (t, p) = (*time / SWING_TIME, *base);
+        // o controle "Golpe" define a forca
+        let d = slash(t.min(1.0)).map(|v| v * self.anim[3]);
+        render::set_hand_offset(p[1] + d[0], p[2] + d[1], p[3] + d[2]);
+        render::set_hand_rotation(p[4] + d[3], p[5] + d[4], p[6] + d[5]);
+        if t >= 1.0 {
+            self.swing_at = None;
+        }
+    }
+
+    fn command(&mut self, _name: &str, _args: &str) -> Result<Option<String>, String> {
+        self.item = input::held().map(|h| h.id);
+        self.screen = true;
+        self.page();
+        Ok(None)
+    }
+
+    fn ui_closed(&mut self) {
+        self.screen = false;
+    }
+
     fn ui_settings_opened(&mut self) {
+        self.screen = false;
         self.page();
     }
 
