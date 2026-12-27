@@ -152,8 +152,8 @@ impl Mod for Punshi {
             item: None,
             only_item: true,
         };
-        m.apply_anim();
-        m.apply_hand();
+        m.apply_anim();        m.page();
+        m.apply_hand();        m.page();
         Ok((m, Registration::new().on_tick()))
     }
 
